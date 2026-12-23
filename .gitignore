@@ -1,0 +1,27 @@
+# Build Rust e pacotes portateis
+/target/
+/dist/
+*.exe
+*.dll
+*.pdb
+
+# Dados locais, credenciais de cameras, gravacoes, snapshots e logs (CRITICO!)
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.mp4
+*.mkv
+*.avi
+*.tmp
+
+# Variaveis locais / tokens
+.env
+.env.*
+
+# Sistema e editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

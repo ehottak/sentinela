@@ -1,0 +1,48 @@
+[package]
+name = "sentinela"
+version = "0.1.0"
+edition = "2024"
+description = "Sentinela — VMS/NVR leve em Rust com RTSP, ONVIF, DVRIP (34567), gravacao, IA YOLOv8n, audio e PTZ"
+
+[[bin]]
+name = "sentinela"
+path = "src/main.rs"
+
+[[bin]]
+name = "sentinela-navegador"
+path = "src/bin/sentinela-navegador.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "fs", "signal"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha1 = "0.10"
+md-5 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+bytes = "1"
+futures-util = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sysinfo = "0.35"
+socket2 = "0.6"
+quick-xml = "0.38"
+url = "2"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-22"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.38"
+wry = "0.58"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 1
