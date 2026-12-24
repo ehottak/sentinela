@@ -227,6 +227,7 @@ pub async fn ptz_command(
     preset: i64,
     step: i64,
     stop: bool,
+    duration_ms: u64,
 ) -> Result<(), String> {
     let port = if camera.port == 0 || camera.port == 554 {
         34567
@@ -261,7 +262,8 @@ pub async fn ptz_command(
     let _ = recv_packet(&mut stream).await;
 
     if stop {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let wait_ms = duration_ms.clamp(80, 3000);
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
         let stop_payload = json!({
             "Name": "OPPTZControl",
             "OPPTZControl": {

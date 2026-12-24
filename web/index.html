@@ -228,6 +228,17 @@
               </div>
 
               <div class="drawer-section">
+                <label class="field" style="margin-bottom:8px;">
+                  <span>Velocidade <strong class="mono accent-text" id="ptz-speed-val">2</strong>/8</span>
+                  <input type="range" id="ptz-speed" min="1" max="8" step="1" value="2" />
+                </label>
+                <label class="field" style="margin-bottom:0;">
+                  <span>Pulso por clique <strong class="mono accent-text" id="ptz-duration-val">200 ms</strong></span>
+                  <input type="range" id="ptz-duration" min="100" max="1200" step="50" value="200" />
+                </label>
+              </div>
+
+              <div class="drawer-section">
                 <div class="section-title">Presets salvos</div>
                 <div class="preset-add">
                   <input type="text" id="preset-name-input" placeholder="Ex.: Portão, Garagem..." />

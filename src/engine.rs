@@ -564,47 +564,59 @@ impl CameraManager {
             },
             "dvrip" => match req {
                 PtzRequest::Move {
-                    pan, tilt, zoom, ..
+                    pan,
+                    tilt,
+                    zoom,
+                    duration_ms,
                 } => {
-                    let cmd = if zoom > 0.1 {
+                    let cmd = if zoom.abs() > 0.01 && zoom > 0.0 {
                         "ZoomTile"
-                    } else if zoom < -0.1 {
+                    } else if zoom.abs() > 0.01 && zoom < 0.0 {
                         "ZoomWide"
-                    } else if pan < -0.1 && tilt > 0.1 {
+                    } else if pan < -0.01 && tilt > 0.01 {
                         "DirectionLeftUp"
-                    } else if pan > 0.1 && tilt > 0.1 {
+                    } else if pan > 0.01 && tilt > 0.01 {
                         "DirectionRightUp"
-                    } else if pan < -0.1 && tilt < -0.1 {
+                    } else if pan < -0.01 && tilt < -0.01 {
                         "DirectionLeftDown"
-                    } else if pan > 0.1 && tilt < -0.1 {
+                    } else if pan > 0.01 && tilt < -0.01 {
                         "DirectionRightDown"
-                    } else if pan < -0.1 {
+                    } else if pan < -0.01 {
                         "DirectionLeft"
-                    } else if pan > 0.1 {
+                    } else if pan > 0.01 {
                         "DirectionRight"
-                    } else if tilt > 0.1 {
+                    } else if tilt > 0.01 {
                         "DirectionUp"
-                    } else if tilt < -0.1 {
+                    } else if tilt < -0.01 {
                         "DirectionDown"
                     } else {
                         return Ok(serde_json::json!({ "ok": true, "mode": "dvrip" }));
                     };
-                    dvrip::ptz_command(cam, cmd, -1, 4, true).await?;
-                    Ok(serde_json::json!({ "ok": true, "mode": "dvrip", "command": cmd }))
+                    let mag = pan.abs().max(tilt.abs()).max(zoom.abs()).clamp(0.05, 1.0);
+                    let step = (mag * 8.0).round().clamp(1.0, 8.0) as i64;
+                    let dur = duration_ms.clamp(80, 3000);
+                    dvrip::ptz_command(cam, cmd, -1, step, true, dur).await?;
+                    Ok(serde_json::json!({
+                        "ok": true,
+                        "mode": "dvrip",
+                        "command": cmd,
+                        "step": step,
+                        "duration_ms": dur
+                    }))
                 }
                 PtzRequest::Stop => {
-                    dvrip::ptz_command(cam, "DirectionUp", -1, 0, false).await?;
+                    dvrip::ptz_command(cam, "DirectionUp", -1, 0, false, 0).await?;
                     Ok(serde_json::json!({ "ok": true, "mode": "dvrip" }))
                 }
                 PtzRequest::GotoPreset { token } => {
                     let idx: i64 = token.parse().unwrap_or(1);
-                    dvrip::ptz_command(cam, "GotoPreset", idx, 0, false).await?;
+                    dvrip::ptz_command(cam, "GotoPreset", idx, 0, false, 0).await?;
                     Ok(serde_json::json!({ "ok": true, "mode": "dvrip" }))
                 }
                 PtzRequest::SetPreset { name } => {
                     let existing = self.db.list_local_presets(&cam.id).unwrap_or_default();
                     let next_num = existing.len() as i64 + 1;
-                    dvrip::ptz_command(cam, "SetPreset", next_num, 0, false).await?;
+                    dvrip::ptz_command(cam, "SetPreset", next_num, 0, false, 0).await?;
                     let tok = next_num.to_string();
                     let _ = self
                         .db
@@ -613,12 +625,12 @@ impl CameraManager {
                 }
                 PtzRequest::RemovePreset { token } => {
                     let idx: i64 = token.parse().unwrap_or(1);
-                    dvrip::ptz_command(cam, "ClearPreset", idx, 0, false).await?;
+                    dvrip::ptz_command(cam, "ClearPreset", idx, 0, false, 0).await?;
                     let _ = self.db.delete_local_preset(&cam.id, &token);
                     Ok(serde_json::json!({ "ok": true, "mode": "dvrip" }))
                 }
                 PtzRequest::Home => {
-                    dvrip::ptz_command(cam, "GotoPreset", 1, 0, false).await?;
+                    dvrip::ptz_command(cam, "GotoPreset", 1, 0, false, 0).await?;
                     Ok(serde_json::json!({ "ok": true, "mode": "dvrip" }))
                 }
             },

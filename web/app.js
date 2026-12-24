@@ -696,6 +696,36 @@ async function openPtzDrawer(camId) {
   document.getElementById('talk-status').textContent = '';
   await loadPresets(camId);
 }
+// PTZ Speed & Pulse duration (persisted in localStorage, gentle defaults)
+function initPtzControls() {
+  const sp = document.getElementById('ptz-speed');
+  const du = document.getElementById('ptz-duration');
+  try {
+    const savedSp = Number(localStorage.getItem('vms_ptz_speed'));
+    const savedDu = Number(localStorage.getItem('vms_ptz_duration'));
+    if (savedSp >= 1 && savedSp <= 8) sp.value = savedSp;
+    if (savedDu >= 100 && savedDu <= 1200) du.value = savedDu;
+  } catch {}
+  const sync = () => {
+    document.getElementById('ptz-speed-val').textContent = sp.value;
+    document.getElementById('ptz-duration-val').textContent = `${du.value} ms`;
+    try {
+      localStorage.setItem('vms_ptz_speed', sp.value);
+      localStorage.setItem('vms_ptz_duration', du.value);
+    } catch {}
+  };
+  sp.addEventListener('input', sync);
+  du.addEventListener('input', sync);
+  sync();
+}
+initPtzControls();
+
+function getPtzTuning() {
+  const speed = Number(document.getElementById('ptz-speed').value) || 2;
+  const duration_ms = Number(document.getElementById('ptz-duration').value) || 200;
+  return { scale: speed / 8.0, duration_ms };
+}
+
 document.getElementById('btn-close-ptz').addEventListener('click', () => {
   document.getElementById('ptz-drawer').classList.add('hidden');
   state.activePtzCamId = null;
@@ -703,10 +733,19 @@ document.getElementById('btn-close-ptz').addEventListener('click', () => {
 document.querySelectorAll('.ptz-compass [data-pan]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     if (!state.activePtzCamId) return;
+    const { scale, duration_ms } = getPtzTuning();
+    const dx = Math.sign(Number(btn.dataset.pan));
+    const dy = Math.sign(Number(btn.dataset.tilt));
     try {
       await api(`/api/cameras/${state.activePtzCamId}/ptz`, {
         method: 'POST',
-        body: JSON.stringify({ action: 'move', pan: Number(btn.dataset.pan), tilt: Number(btn.dataset.tilt), zoom: 0, duration_ms: 500 }),
+        body: JSON.stringify({
+          action: 'move',
+          pan: dx * scale,
+          tilt: dy * scale,
+          zoom: 0,
+          duration_ms,
+        }),
       });
       await loadCameras(false);
     } catch (e) { toast(e.message, true); }
@@ -725,8 +764,12 @@ document.getElementById('btn-ptz-stop').addEventListener('click', async () => {
 for (const [btnId, z] of [['btn-zoom-in', 1], ['btn-zoom-out', -1]]) {
   document.getElementById(btnId).addEventListener('click', async () => {
     if (!state.activePtzCamId) return;
+    const { scale, duration_ms } = getPtzTuning();
     try {
-      await api(`/api/cameras/${state.activePtzCamId}/ptz`, { method: 'POST', body: JSON.stringify({ action: 'move', pan: 0, tilt: 0, zoom: z, duration_ms: 400 }) });
+      await api(`/api/cameras/${state.activePtzCamId}/ptz`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'move', pan: 0, tilt: 0, zoom: z * scale, duration_ms }),
+      });
       await loadCameras(false);
     } catch (e) { toast(e.message, true); }
   });
