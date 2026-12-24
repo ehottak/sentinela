@@ -241,6 +241,7 @@ fn run_desktop_window(cfg: AppConfig) {
     let event_loop = EventLoop::new();
     let window = match WindowBuilder::new()
         .with_title("Sentinela — Central de Monitoramento")
+        .with_window_icon(load_window_icon())
         .with_inner_size(LogicalSize::new(1360.0, 820.0))
         .with_min_inner_size(LogicalSize::new(900.0, 600.0))
         .with_theme(Some(Theme::Dark))
@@ -315,6 +316,14 @@ fn run_desktop_window(cfg: AppConfig) {
             *control_flow = ControlFlow::Exit;
         }
     });
+}
+
+#[cfg(windows)]
+fn load_window_icon() -> Option<tao::window::Icon> {
+    let bytes = include_bytes!("../assets/icon-64.png");
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    tao::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
 #[cfg(windows)]

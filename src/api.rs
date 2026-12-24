@@ -32,6 +32,8 @@ use crate::mp4::{Fmp4Demuxer, Mp4Event};
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLES_CSS: &str = include_str!("../web/styles.css");
 const APP_JS: &str = include_str!("../web/app.js");
+const FAVICON_ICO: &[u8] = include_bytes!("../assets/sentinela.ico");
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
@@ -74,6 +76,8 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(serve_index))
         .route("/styles.css", get(serve_css))
         .route("/app.js", get(serve_js))
+        .route("/favicon.ico", get(serve_favicon))
+        .route("/icon.png", get(serve_icon_png))
         .route("/health", get(health_check))
         .nest("/api", api)
         .layer(CorsLayer::permissive())
@@ -131,6 +135,26 @@ async fn serve_js() -> impl IntoResponse {
             "application/javascript; charset=utf-8",
         )],
         APP_JS,
+    )
+}
+
+async fn serve_favicon() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_ICO,
+    )
+}
+
+async fn serve_icon_png() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        ICON_PNG,
     )
 }
 
