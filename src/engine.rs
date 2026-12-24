@@ -1660,8 +1660,18 @@ pub async fn run_retention_loop(state: AppState) {
                 .unwrap_or(false);
             let over_quota = total_bytes > max_bytes;
             if too_old || over_quota {
-                if let Some(removed) = state.db.delete_recording(&rec.id).ok().flatten() {
+                if let Some((removed, snaps)) = state.db.delete_recording(&rec.id).ok().flatten() {
                     let _ = tokio::fs::remove_file(&removed.file_path).await;
+                    for snap in snaps {
+                        let safe = Path::new(&snap)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("");
+                        if !safe.is_empty() && safe.ends_with(".jpg") {
+                            let _ =
+                                tokio::fs::remove_file(state.config.snapshots_dir.join(safe)).await;
+                        }
+                    }
                     total_bytes = total_bytes.saturating_sub(removed.size_bytes);
                 }
             } else {
@@ -1676,6 +1686,18 @@ pub async fn run_retention_loop(state: AppState) {
                     .and_then(|s| s.to_str())
                     .unwrap_or("");
                 if !safe.is_empty() {
+                    let _ = tokio::fs::remove_file(state.config.snapshots_dir.join(safe)).await;
+                }
+            }
+        }
+
+        if let Ok(orphan_snaps) = state.db.prune_orphaned_events() {
+            for snap in orphan_snaps {
+                let safe = Path::new(&snap)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                if !safe.is_empty() && safe.ends_with(".jpg") {
                     let _ = tokio::fs::remove_file(state.config.snapshots_dir.join(safe)).await;
                 }
             }

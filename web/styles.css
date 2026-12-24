@@ -977,6 +977,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   font-size: 10.5px;
   font-weight: 700;
 }
+.evt-check-wrap {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.event-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .event-body { padding: 11px 13px; }
 .event-title { font-weight: 600; font-size: 13px; }
 .event-meta { font-size: 11px; color: var(--muted); margin: 3px 0 9px; font-family: var(--font-mono); }

@@ -12,6 +12,8 @@ const state = {
   activeRecId: null,
   selectedRecIds: new Set(),
   lastRecList: [],
+  selectedEvtIds: new Set(),
+  lastEvtList: [],
   roiDraft: null,
   excludeDraft: [],
   roiDrawMode: 'include',
@@ -879,7 +881,7 @@ async function loadRecordings() {
       b.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         if (!confirm('Excluir esta gravação do disco?')) return;
-        try { await api(`/api/recordings/${b.dataset.delRec}`, { method: 'DELETE' }); toast('Gravação removida.'); loadRecordings(); }
+        try { await api(`/api/recordings/${b.dataset.delRec}`, { method: 'DELETE' }); toast('Gravação e evento vinculados removidos.'); loadRecordings(); refreshStats(); }
         catch (e) { toast(e.message, true); }
       });
     });
@@ -903,11 +905,69 @@ function playRecording(r) {
 document.getElementById('btn-refresh-events').addEventListener('click', loadEvents);
 document.getElementById('evt-filter-cam').addEventListener('change', loadEvents);
 
+function updateEventBulkUi() {
+  const n = state.selectedEvtIds.size;
+  const btn = document.getElementById('btn-evt-bulk-delete');
+  btn.classList.toggle('hidden', n === 0);
+  document.getElementById('evt-selected-count').textContent = n;
+  const allBtn = document.getElementById('btn-evt-select-all');
+  const allSelected = state.lastEvtList.length > 0 && state.lastEvtList.every((e) => state.selectedEvtIds.has(e.id));
+  allBtn.textContent = allSelected ? 'Limpar seleção' : 'Selecionar todos';
+}
+
+document.getElementById('btn-evt-select-all').addEventListener('click', () => {
+  const allSelected = state.lastEvtList.length > 0 && state.lastEvtList.every((e) => state.selectedEvtIds.has(e.id));
+  if (allSelected) state.selectedEvtIds.clear();
+  else state.lastEvtList.forEach((e) => state.selectedEvtIds.add(e.id));
+  document.querySelectorAll('.evt-check').forEach((chk) => {
+    chk.checked = state.selectedEvtIds.has(chk.dataset.id);
+  });
+  updateEventBulkUi();
+});
+
+document.getElementById('btn-evt-bulk-delete').addEventListener('click', async () => {
+  const ids = [...state.selectedEvtIds];
+  if (!ids.length) return;
+  if (!confirm(`Excluir ${ids.length} evento(s) e seus snapshots?`)) return;
+  try {
+    const res = await api('/api/events/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+    state.selectedEvtIds.clear();
+    toast(`${res.deleted} evento(s) removido(s)!`);
+    await loadEvents();
+    refreshStats();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('btn-evt-clear-all').addEventListener('click', async () => {
+  const cid = document.getElementById('evt-filter-cam').value || null;
+  const msg = cid ? 'Limpar todos os eventos desta câmera?' : 'Limpar TODOS os eventos e snapshots?';
+  if (!confirm(msg)) return;
+  try {
+    const res = await api('/api/events/clear', {
+      method: 'POST',
+      body: JSON.stringify({ camera_id: cid }),
+    });
+    state.selectedEvtIds.clear();
+    toast(`${res.deleted} evento(s) removido(s)!`);
+    await loadEvents();
+    refreshStats();
+  } catch (e) { toast(e.message, true); }
+});
+
 async function loadEvents() {
   const cid = document.getElementById('evt-filter-cam').value;
   const q = cid ? `?camera_id=${encodeURIComponent(cid)}&limit=120` : '?limit=120';
   try {
     const list = await api(`/api/events${q}`);
+    state.lastEvtList = list;
+    const validIds = new Set(list.map((e) => e.id));
+    for (const id of [...state.selectedEvtIds]) {
+      if (!validIds.has(id)) state.selectedEvtIds.delete(id);
+    }
+    updateEventBulkUi();
     document.getElementById('evt-summary').textContent = `${list.length} eventos`;
     const host = document.getElementById('events-grid');
     if (!list.length) {
@@ -920,6 +980,9 @@ async function loadEvents() {
           ${e.snapshot_file
             ? `<img src="/api/events/${encodeURIComponent(e.snapshot_file)}/snapshot" alt="Snapshot do evento" loading="lazy" />`
             : `<div style="width:100%;height:100%;display:grid;place-items:center;color:#556">Sem snapshot</div>`}
+          <label class="evt-check-wrap" title="Selecionar evento">
+            <input type="checkbox" class="rec-check evt-check" data-id="${esc(e.id)}" ${state.selectedEvtIds.has(e.id) ? 'checked' : ''} />
+          </label>
           <span class="event-score-badge">score ${Math.round(e.score)}</span>
         </div>
         <div class="event-body">
@@ -927,11 +990,33 @@ async function loadEvents() {
           <div class="event-meta">${esc(fmtDate(e.detected_at))} · área ${e.area_percent}%</div>
           ${(e.labels || []).length ? `<div class="event-labels">${e.labels.map((l) => `<span class="evt-label-pill">${esc(l)}</span>`).join('')}</div>` : ''}
           <div class="score-bar"><span style="width:${Math.min(100, Math.max(8, e.score))}%"></span></div>
-          ${e.recording_id
-            ? `<button class="btn btn-secondary btn-sm" data-open-rec="${esc(e.recording_id)}">${ICONS.play}<span>Assistir clipe</span></button>`
-            : `<span class="muted-note">Sem vídeo vinculado</span>`}
+          <div class="event-actions">
+            ${e.recording_id
+              ? `<button class="btn btn-secondary btn-sm" data-open-rec="${esc(e.recording_id)}">${ICONS.play}<span>Assistir clipe</span></button>`
+              : `<span class="muted-note">Sem vídeo vinculado</span>`}
+            <button class="icon-btn" data-del-evt="${esc(e.id)}" title="Excluir evento">${ICONS.trash}</button>
+          </div>
         </div>
       </div>`).join('');
+    host.querySelectorAll('.evt-check').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        if (chk.checked) state.selectedEvtIds.add(chk.dataset.id);
+        else state.selectedEvtIds.delete(chk.dataset.id);
+        updateEventBulkUi();
+      });
+    });
+    host.querySelectorAll('[data-del-evt]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        if (!confirm('Excluir este evento e o snapshot dele?')) return;
+        try {
+          await api(`/api/events/${b.dataset.delEvt}`, { method: 'DELETE' });
+          state.selectedEvtIds.delete(b.dataset.delEvt);
+          toast('Evento removido.');
+          await loadEvents();
+          refreshStats();
+        } catch (e) { toast(e.message, true); }
+      });
+    });
     host.querySelectorAll('[data-open-rec]').forEach((b) => {
       b.addEventListener('click', async () => {
         switchTab('recordings');

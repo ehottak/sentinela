@@ -311,7 +311,12 @@
                 <span>Atualizar</span>
               </button>
             </div>
-            <div class="muted-note mono" id="evt-summary">-- eventos</div>
+            <div class="toolbar-group">
+              <button class="btn btn-secondary btn-sm" id="btn-evt-select-all">Selecionar todos</button>
+              <button class="btn btn-danger btn-sm hidden" id="btn-evt-bulk-delete">Excluir selecionados (<span id="evt-selected-count">0</span>)</button>
+              <button class="btn btn-secondary btn-sm" id="btn-evt-clear-all">Limpar eventos</button>
+              <div class="muted-note mono" id="evt-summary">-- eventos</div>
+            </div>
           </div>
           <div class="events-grid" id="events-grid"></div>
         </section>

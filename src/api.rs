@@ -61,6 +61,9 @@ pub fn router(state: AppState) -> Router {
         .route("/recordings/{id}", delete(delete_recording))
         .route("/recordings/{id}/file", get(stream_recording_file))
         .route("/events", get(list_events))
+        .route("/events/bulk-delete", post(bulk_delete_events))
+        .route("/events/clear", post(clear_events_handler))
+        .route("/events/{id}", delete(delete_event_handler))
         .route("/events/{filename}/snapshot", get(event_snapshot))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1029,18 +1032,22 @@ async fn bulk_delete_recordings(
     Json(body): Json<BulkDeleteBody>,
 ) -> Response {
     if body.ids.is_empty() {
-        return Json(json!({ "ok": true, "deleted": 0 })).into_response();
+        return Json(json!({ "ok": true, "deleted": 0, "events_deleted": 0 })).into_response();
     }
     match state.db.delete_recordings_bulk(&body.ids) {
         Ok(removed) => {
             let mut deleted = 0usize;
-            for rec in removed {
+            let mut events_deleted = 0usize;
+            for (rec, snaps) in removed {
                 if is_path_inside_dir(Path::new(&rec.file_path), &state.config.recordings_dir) {
                     let _ = tokio::fs::remove_file(&rec.file_path).await;
                 }
+                events_deleted += snaps.len();
+                remove_snapshot_files(&state.config.snapshots_dir, snaps).await;
                 deleted += 1;
             }
-            Json(json!({ "ok": true, "deleted": deleted })).into_response()
+            Json(json!({ "ok": true, "deleted": deleted, "events_deleted": events_deleted }))
+                .into_response()
         }
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1051,11 +1058,13 @@ async fn delete_recording(
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     match state.db.delete_recording(&id) {
-        Ok(Some(rec)) => {
+        Ok(Some((rec, snaps))) => {
             if is_path_inside_dir(Path::new(&rec.file_path), &state.config.recordings_dir) {
                 let _ = tokio::fs::remove_file(&rec.file_path).await;
             }
-            Json(json!({ "ok": true })).into_response()
+            let events_deleted = snaps.len();
+            remove_snapshot_files(&state.config.snapshots_dir, snaps).await;
+            Json(json!({ "ok": true, "events_deleted": events_deleted })).into_response()
         }
         Ok(None) => api_error(StatusCode::NOT_FOUND, "Gravação não encontrada."),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -1150,6 +1159,73 @@ async fn list_events(State(state): State<AppState>, Query(q): Query<ListQuery>) 
     match state.db.list_events(q.camera_id.as_deref(), limit) {
         Ok(list) => Json(list).into_response(),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn delete_event_handler(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.db.delete_event(&id) {
+        Ok(Some(snap)) => {
+            if !snap.is_empty() {
+                remove_snapshot_files(&state.config.snapshots_dir, vec![snap]).await;
+            }
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "Evento não encontrado."),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn bulk_delete_events(
+    State(state): State<AppState>,
+    Json(body): Json<BulkDeleteBody>,
+) -> Response {
+    if body.ids.is_empty() {
+        return Json(json!({ "ok": true, "deleted": 0 })).into_response();
+    }
+    match state.db.delete_events_bulk(&body.ids) {
+        Ok((deleted, snaps)) => {
+            remove_snapshot_files(&state.config.snapshots_dir, snaps).await;
+            Json(json!({ "ok": true, "deleted": deleted })).into_response()
+        }
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ClearEventsBody {
+    camera_id: Option<String>,
+}
+
+async fn clear_events_handler(
+    State(state): State<AppState>,
+    Json(body): Json<ClearEventsBody>,
+) -> Response {
+    let cid = body
+        .camera_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match state.db.clear_events(cid) {
+        Ok((deleted, snaps)) => {
+            remove_snapshot_files(&state.config.snapshots_dir, snaps).await;
+            Json(json!({ "ok": true, "deleted": deleted })).into_response()
+        }
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn remove_snapshot_files(snapshots_dir: &Path, files: Vec<String>) {
+    for snap in files {
+        let safe = Path::new(&snap)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if !safe.is_empty() && safe.ends_with(".jpg") {
+            let _ = tokio::fs::remove_file(snapshots_dir.join(safe)).await;
+        }
     }
 }
 

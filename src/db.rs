@@ -319,23 +319,112 @@ impl Database {
         .optional()
     }
 
-    pub fn delete_recording(&self, id: &str) -> rusqlite::Result<Option<RecordingEntry>> {
+    pub fn delete_recording(
+        &self,
+        id: &str,
+    ) -> rusqlite::Result<Option<(RecordingEntry, Vec<String>)>> {
         let existing = self.get_recording(id)?;
-        if existing.is_some() {
+        if let Some(entry) = existing {
             let conn = self.conn.lock().unwrap();
+            let snaps = collect_and_delete_events_for_recording(&conn, id)?;
             conn.execute("DELETE FROM recordings WHERE id = ?1", params![id])?;
+            Ok(Some((entry, snaps)))
+        } else {
+            Ok(None)
         }
-        Ok(existing)
     }
 
-    pub fn delete_recordings_bulk(&self, ids: &[String]) -> rusqlite::Result<Vec<RecordingEntry>> {
+    pub fn delete_recordings_bulk(
+        &self,
+        ids: &[String],
+    ) -> rusqlite::Result<Vec<(RecordingEntry, Vec<String>)>> {
         let mut removed = Vec::new();
         for id in ids {
-            if let Some(entry) = self.delete_recording(id)? {
-                removed.push(entry);
+            if let Some(pair) = self.delete_recording(id)? {
+                removed.push(pair);
             }
         }
         Ok(removed)
+    }
+
+    pub fn delete_event(&self, id: &str) -> rusqlite::Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let snap: Option<Option<String>> = conn
+            .query_row(
+                "SELECT snapshot_file FROM events WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(snapshot_file) = snap {
+            conn.execute("DELETE FROM events WHERE id = ?1", params![id])?;
+            Ok(Some(snapshot_file.unwrap_or_default()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn delete_events_bulk(&self, ids: &[String]) -> rusqlite::Result<(usize, Vec<String>)> {
+        let mut deleted = 0usize;
+        let mut snaps = Vec::new();
+        for id in ids {
+            if let Some(s) = self.delete_event(id)? {
+                deleted += 1;
+                if !s.is_empty() {
+                    snaps.push(s);
+                }
+            }
+        }
+        Ok((deleted, snaps))
+    }
+
+    pub fn clear_events(&self, camera_id: Option<&str>) -> rusqlite::Result<(usize, Vec<String>)> {
+        let conn = self.conn.lock().unwrap();
+        let mut snaps = Vec::new();
+        let deleted = if let Some(cid) = camera_id {
+            let mut stmt = conn.prepare(
+                "SELECT snapshot_file FROM events WHERE camera_id = ?1 AND snapshot_file IS NOT NULL",
+            )?;
+            let rows = stmt.query_map(params![cid], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                snaps.push(r?);
+            }
+            drop(stmt);
+            conn.execute("DELETE FROM events WHERE camera_id = ?1", params![cid])?
+        } else {
+            let mut stmt =
+                conn.prepare("SELECT snapshot_file FROM events WHERE snapshot_file IS NOT NULL")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                snaps.push(r?);
+            }
+            drop(stmt);
+            conn.execute("DELETE FROM events", [])?
+        };
+        Ok((deleted, snaps))
+    }
+
+    pub fn prune_orphaned_events(&self) -> rusqlite::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT snapshot_file FROM events
+             WHERE recording_id IS NOT NULL
+               AND recording_id NOT IN (SELECT id FROM recordings)
+               AND snapshot_file IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut snaps = Vec::new();
+        for r in rows {
+            snaps.push(r?);
+        }
+        drop(stmt);
+        conn.execute(
+            "DELETE FROM events
+             WHERE recording_id IS NOT NULL
+               AND recording_id NOT IN (SELECT id FROM recordings)",
+            [],
+        )?;
+        Ok(snaps)
     }
 
     pub fn storage_summary(&self) -> rusqlite::Result<(u64, usize, usize)> {
@@ -556,6 +645,26 @@ fn row_to_recording(r: &rusqlite::Row<'_>) -> rusqlite::Result<RecordingEntry> {
     })
 }
 
+fn collect_and_delete_events_for_recording(
+    conn: &Connection,
+    recording_id: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT snapshot_file FROM events WHERE recording_id = ?1 AND snapshot_file IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(params![recording_id], |r| r.get::<_, String>(0))?;
+    let mut snaps = Vec::new();
+    for r in rows {
+        snaps.push(r?);
+    }
+    drop(stmt);
+    conn.execute(
+        "DELETE FROM events WHERE recording_id = ?1",
+        params![recording_id],
+    )?;
+    Ok(snaps)
+}
+
 fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<MotionEvent> {
     let labels_json: String = r.get(8).unwrap_or_else(|_| "[]".to_string());
     let labels: Vec<String> = serde_json::from_str(&labels_json).unwrap_or_default();
@@ -570,4 +679,108 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<MotionEvent> {
         recording_id: r.get(7)?,
         labels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Camera, MotionConfig};
+
+    fn seed_camera(db: &Database, id: &str) {
+        let cam = Camera {
+            id: id.to_string(),
+            name: "Cam Test".to_string(),
+            protocol: CameraProtocol::Rtsp,
+            host: "127.0.0.1".to_string(),
+            port: 554,
+            username: String::new(),
+            password: String::new(),
+            channel: 1,
+            rtsp_url: String::new(),
+            substream_url: String::new(),
+            onvif_xaddr: String::new(),
+            onvif_profile_token: String::new(),
+            p2p_cloud_id: String::new(),
+            rtsp_transport: RtspTransport::Tcp,
+            audio_enabled: false,
+            record_mode: RecordingMode::Motion,
+            segment_secs: 60,
+            ptz_enabled: false,
+            motion: MotionConfig::default(),
+            enabled: true,
+            sort_order: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        };
+        db.upsert_camera(&cam).unwrap();
+    }
+
+    fn seed_recording(db: &Database, id: &str, cam_id: &str) {
+        let rec = RecordingEntry {
+            id: id.to_string(),
+            camera_id: cam_id.to_string(),
+            camera_name: "Cam Test".to_string(),
+            file_path: format!("{id}.mp4"),
+            filename: format!("{id}.mp4"),
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            ended_at: Some("2026-01-01T00:01:00Z".to_string()),
+            duration_secs: 60.0,
+            size_bytes: 1000,
+            trigger: "motion".to_string(),
+            status: "ready".to_string(),
+        };
+        db.insert_recording(&rec).unwrap();
+    }
+
+    fn seed_event(db: &Database, id: &str, cam_id: &str, rec_id: Option<&str>, snap: Option<&str>) {
+        let ev = MotionEvent {
+            id: id.to_string(),
+            camera_id: cam_id.to_string(),
+            camera_name: "Cam Test".to_string(),
+            detected_at: "2026-01-01T00:00:05Z".to_string(),
+            score: 50.0,
+            area_percent: 5.0,
+            snapshot_file: snap.map(|s| s.to_string()),
+            recording_id: rec_id.map(|s| s.to_string()),
+            labels: Vec::new(),
+        };
+        db.insert_event(&ev).unwrap();
+    }
+
+    #[test]
+    fn delete_recording_cascades_linked_events_and_returns_snapshots() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        seed_camera(&db, "c1");
+        seed_recording(&db, "r1", "c1");
+        seed_recording(&db, "r2", "c1");
+        seed_event(&db, "e1", "c1", Some("r1"), Some("e1.jpg"));
+        seed_event(&db, "e2", "c1", Some("r2"), Some("e2.jpg"));
+
+        let (_, snaps) = db.delete_recording("r1").unwrap().unwrap();
+        assert_eq!(snaps, vec!["e1.jpg".to_string()]);
+        let remaining = db.list_events(None, 20).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "e2");
+    }
+
+    #[test]
+    fn prune_orphaned_events_keeps_live_and_unlinked_events() {
+        let db = Database::open(Path::new(":memory:")).unwrap();
+        seed_camera(&db, "c1");
+        seed_recording(&db, "r_live", "c1");
+        seed_event(&db, "e_orphan", "c1", Some("r_deleted"), Some("orphan.jpg"));
+        seed_event(&db, "e_live", "c1", Some("r_live"), Some("live.jpg"));
+        seed_event(&db, "e_pending", "c1", None, Some("pending.jpg"));
+
+        let snaps = db.prune_orphaned_events().unwrap();
+        assert_eq!(snaps, vec!["orphan.jpg".to_string()]);
+        let ids: Vec<String> = db
+            .list_events(None, 20)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert!(!ids.contains(&"e_orphan".to_string()));
+        assert!(ids.contains(&"e_live".to_string()));
+        assert!(ids.contains(&"e_pending".to_string()));
+    }
 }

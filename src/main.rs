@@ -66,6 +66,17 @@ async fn run_backend(
     let db = Database::open(&cfg.db_path)
         .map_err(|e| format!("Erro abrindo banco SQLite {:?}: {e}", cfg.db_path))?;
     let _ = db.mark_stale_recordings_interrupted();
+    if let Ok(orphan_snaps) = db.prune_orphaned_events() {
+        for snap in orphan_snaps {
+            let safe = std::path::Path::new(&snap)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if !safe.is_empty() && safe.ends_with(".jpg") {
+                let _ = std::fs::remove_file(cfg.snapshots_dir.join(safe));
+            }
+        }
+    }
 
     let (ffmpeg_available, ffmpeg_version) = AppState::check_ffmpeg(&cfg.ffmpeg_path);
     let h264_encoder = if ffmpeg_available {
